@@ -45,45 +45,70 @@ available spare, and SMART critical warnings.
 
 ## Build & run
 
+The repository ships a one-shot packaging script that compiles a
+release build, assembles a proper `NVMeHealth.app` bundle, and
+ad-hoc codesigns it:
+
 ```sh
 cd nvme-health
-swift build -c release
-./.build/release/NVMeHealth
+./build-app.sh                   # → ./dist/NVMeHealth.app
+./build-app.sh --run             # build then launch the app
+./build-app.sh --sign "Developer ID Application: Your Name (TEAMID)"
 ```
 
-To iterate during development:
+Or with `make`:
 
 ```sh
-swift run
+make app        # build ./dist/NVMeHealth.app
+make run        # build and launch
+make install    # move it into /Applications
+make clean
 ```
 
-### Optional: wrap as a .app bundle
-
-`swift build` produces a plain Mach-O executable. To get a double-clickable
-`NVMeHealth.app`:
+For quick iteration without bundling:
 
 ```sh
-APP=./.build/NVMeHealth.app
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp ./.build/release/NVMeHealth "$APP/Contents/MacOS/NVMeHealth"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>NVMe Health</string>
-  <key>CFBundleDisplayName</key><string>NVMe Health</string>
-  <key>CFBundleIdentifier</key><string>com.example.nvmehealth</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>NVMeHealth</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
-open "$APP"
+swift run                        # launches straight from SwiftPM
+swift build -c release           # just the binary at ./.build/release/NVMeHealth
+```
+
+### What the script produces
+
+```
+dist/NVMeHealth.app
+├── Contents
+│   ├── Info.plist                 # from Resources/Info.plist
+│   ├── MacOS/NVMeHealth           # universal binary (arm64 + x86_64 when possible)
+│   ├── PkgInfo
+│   └── _CodeSignature/            # ad-hoc signature
+```
+
+The script builds a universal binary via
+`swift build --arch arm64 --arch x86_64` and falls back to the host
+architecture if the other slice isn't installed. It codesigns with
+the entitlements in `Resources/NVMeHealth.entitlements` (sandbox
+disabled so the app can spawn `diskutil` / `smartctl`; if you want
+a sandboxed Mac App Store build you'll need a privileged helper via
+`SMAppService`).
+
+### First launch
+
+Because the build is ad-hoc signed, Gatekeeper will block the first
+double-click. Either:
+
+```sh
+xattr -dr com.apple.quarantine dist/NVMeHealth.app
+open dist/NVMeHealth.app
+```
+
+or right-click → **Open** in Finder and confirm once.
+
+Reading NVMe SMART data on macOS generally requires root. If drives
+show "Could not read SMART data", run the binary inside the bundle
+from Terminal as root:
+
+```sh
+sudo dist/NVMeHealth.app/Contents/MacOS/NVMeHealth
 ```
 
 ## How it works
@@ -112,15 +137,20 @@ open "$APP"
 nvme-health/
 ├── Package.swift
 ├── README.md
+├── Makefile
+├── build-app.sh                     # one-shot: build + assemble .app + sign
+├── Resources/
+│   ├── Info.plist                   # bundle Info.plist
+│   └── NVMeHealth.entitlements      # sandbox off; USB device access
 └── Sources/
     └── NVMeHealth/
-        ├── NVMeHealthApp.swift     # @main App entry point
-        ├── ContentView.swift       # SwiftUI split-view UI
+        ├── NVMeHealthApp.swift      # @main App entry point
+        ├── ContentView.swift        # SwiftUI split-view UI
         ├── DriveListViewModel.swift
-        ├── DiskUtilService.swift   # diskutil plist parsing
-        ├── SmartctlService.swift   # smartctl JSON parsing
-        ├── Shell.swift             # Process wrapper + PATH lookup
-        └── Models.swift            # DiskDevice, NVMeHealth, DriveReport
+        ├── DiskUtilService.swift    # diskutil plist parsing
+        ├── SmartctlService.swift    # smartctl JSON parsing
+        ├── Shell.swift              # Process wrapper + PATH lookup
+        └── Models.swift             # DiskDevice, NVMeHealth, DriveReport
 ```
 
 ## License
